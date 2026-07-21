@@ -1,0 +1,824 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>SepsisTrace — Causal LLM ICU Monitor</title>
+<style>
+/* ── Tokens ─────────────────────────────────────────────────────────── */
+:root {
+  --bg:        #050d1a;
+  --surface:   #0d1829;
+  --surface2:  #111f35;
+  --border:    #1a2744;
+  --border2:   #243352;
+  --text:      #cbd5e1;
+  --text-dim:  #475569;
+  --text-mute: #334155;
+
+  --ice:    #38bdf8;
+  --ice-d:  #0ea5e9;
+  --rose:   #f43f5e;
+  --amber:  #f59e0b;
+  --emerald:#10b981;
+  --violet: #a78bfa;
+  --slate:  #94a3b8;
+
+  --stage-0: #10b981;
+  --stage-1: #f59e0b;
+  --stage-2: #f97316;
+  --stage-3: #f43f5e;
+
+  --font: 'Courier New', 'Menlo', 'Consolas', monospace;
+  --radius: 6px;
+}
+
+/* ── Reset ───────────────────────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; overflow: hidden; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* ── Scrollbar ───────────────────────────────────────────────────────── */
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+
+/* ── Header ──────────────────────────────────────────────────────────── */
+#header {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+  height: 52px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; gap: 16px; padding: 0 20px;
+}
+#header .logo {
+  display: flex; align-items: center; gap: 10px;
+}
+#header .logo-icon {
+  width: 32px; height: 32px;
+  background: linear-gradient(135deg, #0ea5e9, #7c3aed);
+  border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 16px;
+}
+#header h1 {
+  font-size: 15px; font-weight: 700; letter-spacing: 2px;
+  color: var(--ice);
+  text-transform: uppercase;
+}
+#header .tagline {
+  font-size: 10px; color: var(--text-dim); letter-spacing: 1px;
+}
+#header .tags {
+  margin-left: auto;
+  display: flex; gap: 6px;
+}
+.tag {
+  font-size: 9px; padding: 2px 7px; border-radius: 3px;
+  border: 1px solid var(--border2);
+  color: var(--text-dim); letter-spacing: 0.5px; text-transform: uppercase;
+}
+#live-time {
+  font-size: 11px; color: var(--slate);
+  border-left: 1px solid var(--border); padding-left: 16px;
+}
+
+/* ── Layout shell ────────────────────────────────────────────────────── */
+#shell {
+  position: fixed;
+  top: 52px; bottom: 0; left: 0; right: 0;
+  display: grid;
+  grid-template-columns: 210px 1fr;
+}
+
+/* ── Sidebar ─────────────────────────────────────────────────────────── */
+#sidebar {
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  padding: 12px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.sidebar-label {
+  font-size: 9px; color: var(--text-dim);
+  text-transform: uppercase; letter-spacing: 2px;
+  padding: 4px 4px 8px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+}
+.pcard {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+  background: var(--bg);
+}
+.pcard:hover { border-color: var(--ice-d); }
+.pcard.active {
+  border-color: var(--ice);
+  background: rgba(56, 189, 248, 0.05);
+}
+.pcard-id { font-size: 13px; font-weight: 700; color: var(--text); }
+.pcard-meta { font-size: 10px; color: var(--text-dim); margin-top: 3px; line-height: 1.7; }
+.pcard-outcome { font-size: 10px; font-weight: 700; margin-top: 4px; }
+.survived { color: var(--emerald); }
+.deceased { color: var(--rose); }
+
+/* ── Main scroll ─────────────────────────────────────────────────────── */
+#main {
+  overflow-y: auto;
+  padding: 16px;
+  display: flex; flex-direction: column; gap: 14px;
+}
+
+/* ── Cards ───────────────────────────────────────────────────────────── */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+}
+.card-label {
+  font-size: 9px; text-transform: uppercase; letter-spacing: 2px;
+  color: var(--text-dim); margin-bottom: 10px;
+  display: flex; align-items: center; gap: 8px;
+}
+.card-label::after {
+  content: ''; flex: 1; height: 1px; background: var(--border);
+}
+
+/* ── Stat row ────────────────────────────────────────────────────────── */
+.stat-row {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px;
+}
+.stat-card {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  position: relative; overflow: hidden;
+}
+.stat-card::before {
+  content: '';
+  position: absolute; top: 0; left: 0; right: 0; height: 2px;
+}
+.stat-card.s0::before { background: var(--stage-0); }
+.stat-card.s1::before { background: var(--stage-1); }
+.stat-card.s2::before { background: var(--stage-2); }
+.stat-card.s3::before { background: var(--stage-3); }
+.stat-label { font-size: 9px; text-transform: uppercase; letter-spacing: 2px; color: var(--text-dim); }
+.stat-val { font-size: 32px; font-weight: 700; line-height: 1; margin: 8px 0 4px; font-variant-numeric: tabular-nums; }
+.stat-sub { font-size: 10px; color: var(--text-dim); }
+
+/* Stage badge */
+.stage-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 12px; border-radius: 4px; font-weight: 700; font-size: 13px;
+  letter-spacing: 1px; margin-bottom: 4px;
+}
+.sb0 { background: rgba(16,185,129,.12); border: 1px solid rgba(16,185,129,.4); color: var(--stage-0); }
+.sb1 { background: rgba(245,158,11,.12); border: 1px solid rgba(245,158,11,.4); color: var(--stage-1); }
+.sb2 { background: rgba(249,115,22,.12); border: 1px solid rgba(249,115,22,.4); color: var(--stage-2); }
+.sb3 { background: rgba(244,63,94,.12); border: 1px solid rgba(244,63,94,.4); color: var(--stage-3); }
+
+/* Urgency */
+.urg-MONITOR  { color: var(--emerald); }
+.urg-ROUTINE  { color: var(--ice); }
+.urg-URGENT   { color: var(--amber); }
+.urg-IMMEDIATE{ color: var(--rose); }
+
+/* ── Timeline ────────────────────────────────────────────────────────── */
+.timeline {
+  display: flex; gap: 5px; flex-wrap: nowrap; overflow-x: auto;
+  padding-bottom: 6px;
+}
+.tw {
+  flex-shrink: 0;
+  width: 44px; min-height: 58px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 3px; cursor: pointer; transition: all 0.12s;
+  font-size: 9px; color: var(--text-dim);
+}
+.tw:hover { border-color: var(--ice-d); transform: translateY(-2px); }
+.tw.sel { border-color: var(--ice); box-shadow: 0 0 12px rgba(56,189,248,.2); }
+.tw-s0 { background: rgba(16,185,129,.07); }
+.tw-s1 { background: rgba(245,158,11,.07); }
+.tw-s2 { background: rgba(249,115,22,.07); }
+.tw-s3 { background: rgba(244,63,94,.07); }
+.tw-icon { font-size: 16px; }
+.tw-sofa { font-size: 10px; font-weight: 700; }
+
+/* ── Two-col content row ─────────────────────────────────────────────── */
+.content-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.content-row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }
+
+/* ── Node activation bars ────────────────────────────────────────────── */
+.node-bar-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 4px 0; border-bottom: 1px solid var(--border);
+}
+.node-bar-row:last-child { border-bottom: none; }
+.node-name {
+  width: 150px; font-size: 10px; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0;
+}
+.bar-track {
+  flex: 1; height: 7px; background: var(--border);
+  border-radius: 3px; overflow: hidden;
+}
+.bar-fill { height: 100%; border-radius: 3px; transition: width 0.4s ease; }
+.bf-high { background: linear-gradient(90deg, #be123c, #f43f5e); }
+.bf-med  { background: linear-gradient(90deg, #b45309, #f59e0b); }
+.bf-low  { background: linear-gradient(90deg, #047857, #10b981); }
+.bf-zero { background: var(--border2); width: 3px !important; }
+.node-num { width: 42px; text-align: right; font-size: 10px; color: var(--text-dim); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+
+/* ── SHAP bars ───────────────────────────────────────────────────────── */
+.shap-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.shap-name { width: 130px; font-size: 10px; color: var(--text); flex-shrink: 0; }
+.shap-track {
+  flex: 1; height: 6px; background: var(--border); border-radius: 3px;
+  position: relative; overflow: visible;
+}
+.shap-fill { height: 100%; border-radius: 3px; position: absolute; top: 0; }
+.shap-pos { background: var(--rose); left: 50%; }
+.shap-neg { background: var(--emerald); right: 50%; }
+.shap-center { position: absolute; left: 50%; width: 1px; height: 100%; background: var(--border2); }
+.shap-num { width: 52px; text-align: right; font-size: 10px; color: var(--text-dim); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+
+/* ── Bayesian panel ──────────────────────────────────────────────────── */
+.bay-mean { font-size: 36px; font-weight: 700; color: var(--ice); line-height: 1; font-variant-numeric: tabular-nums; }
+.bay-sigma { font-size: 11px; color: var(--text-dim); margin: 4px 0 12px; }
+.ci-track {
+  height: 10px; background: var(--border); border-radius: 5px;
+  position: relative; overflow: hidden; margin: 6px 0;
+}
+.ci-fill {
+  position: absolute; height: 100%;
+  background: linear-gradient(90deg, rgba(56,189,248,.3), rgba(56,189,248,.7));
+  border-radius: 5px;
+}
+.ci-line {
+  position: absolute; width: 2px; height: 100%;
+  background: var(--ice); border-radius: 1px;
+  box-shadow: 0 0 6px rgba(56,189,248,.6);
+}
+.ci-labels { display: flex; justify-content: space-between; font-size: 9px; color: var(--text-dim); }
+.bay-pill {
+  display: inline-flex; align-items: center;
+  gap: 5px; padding: 3px 10px; border-radius: 12px; margin-top: 8px;
+  font-size: 10px; background: rgba(56,189,248,.1);
+  border: 1px solid rgba(56,189,248,.25); color: var(--ice);
+}
+
+/* ── Counterfactual box ──────────────────────────────────────────────── */
+.cf-box {
+  background: rgba(56,189,248,.04);
+  border: 1px solid rgba(56,189,248,.2);
+  border-radius: var(--radius); padding: 12px; margin-top: 12px;
+}
+.cf-header { font-size: 9px; text-transform: uppercase; letter-spacing: 1.5px; color: var(--ice); margin-bottom: 10px; }
+.cf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cf-metric-label { font-size: 9px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px; }
+.cf-metric-val { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.cf-metric-ci { font-size: 9px; color: var(--text-dim); }
+
+/* ── HTE panel ───────────────────────────────────────────────────────── */
+.hte-box {
+  background: rgba(167,139,250,.04);
+  border: 1px solid rgba(167,139,250,.2);
+  border-radius: var(--radius); padding: 14px;
+}
+.hte-title { font-size: 9px; color: var(--violet); text-transform: uppercase; letter-spacing: 2px; margin-bottom: 12px; }
+.hte-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+.hte-metric-val { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.hte-metric-label { font-size: 9px; color: var(--text-dim); margin-top: 2px; }
+
+/* ── Intervention box ────────────────────────────────────────────────── */
+.intervention-box {
+  border-radius: var(--radius); padding: 14px;
+  background: var(--surface2); border: 1px solid var(--border2);
+}
+.int-level { font-size: 12px; font-weight: 700; letter-spacing: 2px; margin-bottom: 6px; }
+.int-drug { font-size: 14px; font-weight: 700; color: var(--text); margin-bottom: 8px; }
+.int-mech { font-size: 11px; color: var(--slate); line-height: 1.65; }
+
+/* ── Patient info table ──────────────────────────────────────────────── */
+.info-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.info-table td { padding: 5px 0; border-bottom: 1px solid var(--border); }
+.info-table td:first-child { color: var(--text-dim); width: 40%; }
+.info-table td:last-child { color: var(--text); font-weight: 600; }
+.info-table tr:last-child td { border-bottom: none; }
+
+/* ── Causal graph SVG ────────────────────────────────────────────────── */
+#graph-svg { width: 100%; height: 220px; }
+
+/* ── Active links ────────────────────────────────────────────────────── */
+.link-item {
+  display: flex; align-items: center; gap: 6px;
+  padding: 4px 0; border-bottom: 1px solid var(--border);
+  font-size: 10px; color: var(--slate);
+}
+.link-item::before {
+  content: '→'; color: var(--ice-d); font-size: 9px;
+}
+.link-item:last-child { border-bottom: none; }
+
+/* ── Ablation ────────────────────────────────────────────────────────── */
+.abl-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px; border-radius: 4px; margin-bottom: 4px;
+  background: var(--bg); border: 1px solid var(--border);
+}
+.abl-name { width: 160px; font-size: 10px; font-weight: 700; color: var(--text); flex-shrink: 0; }
+.abl-acc { width: 48px; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.abl-track { flex: 1; height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
+.abl-bar { height: 100%; border-radius: 3px; transition: width 0.5s; }
+.abl-ci { width: 100px; font-size: 9px; color: var(--text-dim); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.abl-delta { width: 60px; text-align: right; font-size: 11px; font-weight: 700; flex-shrink: 0; }
+.delta-neg { color: var(--rose); }
+.delta-base { color: var(--emerald); }
+
+/* ── Loading ─────────────────────────────────────────────────────────── */
+.loader {
+  display: flex; align-items: center; justify-content: center;
+  padding: 48px; color: var(--text-dim); font-size: 11px; letter-spacing: 1px;
+  gap: 8px;
+}
+.pulse {
+  width: 6px; height: 6px; border-radius: 50%; background: var(--ice);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+.pulse:nth-child(2) { animation-delay: 0.2s; }
+.pulse:nth-child(3) { animation-delay: 0.4s; }
+@keyframes pulse { 0%,100% { opacity: .2; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.2); } }
+
+/* ── Scrollbar for timeline ──────────────────────────────────────────── */
+.timeline::-webkit-scrollbar { height: 3px; }
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<div id="header">
+  <div class="logo">
+    <div class="logo-icon">&#9889;</div>
+    <div>
+      <div style="display:flex;align-items:baseline;gap:8px">
+        <h1>SepsisTrace</h1>
+        <span style="font-size:9px;color:var(--text-dim);letter-spacing:1px">v2.0 CAUSAL</span>
+      </div>
+      <div class="tagline">Pearl do-calculus &bull; Bayesian SCM &bull; FCI &bull; SSC 2021 RAG</div>
+    </div>
+  </div>
+  <div class="tags">
+    <span class="tag">Bayesian SCM</span>
+    <span class="tag">do-calculus</span>
+    <span class="tag">FCI Discovery</span>
+    <span class="tag">Causal SHAP</span>
+    <span class="tag">HTE T4</span>
+    <span class="tag">MIMIC-IV</span>
+  </div>
+  <div id="live-time">--:--:--</div>
+</div>
+
+<!-- Shell -->
+<div id="shell">
+
+  <!-- Sidebar -->
+  <div id="sidebar">
+    <div class="sidebar-label">ICU Patients</div>
+    <div id="patient-list"><div class="loader"><div class="pulse"></div><div class="pulse"></div><div class="pulse"></div></div></div>
+  </div>
+
+  <!-- Main -->
+  <div id="main">
+    <div class="loader"><div class="pulse"></div><div class="pulse"></div><div class="pulse"></div><span>Select a patient</span></div>
+  </div>
+
+</div>
+
+<script>
+// ── State ─────────────────────────────────────────────────────────────
+let currentPid = null;
+let currentWin = 0;
+let patientData = null;
+
+const STAGE_ICONS  = ['○','◔','◑','●'];
+const STAGE_LABELS = ['Pre-Sepsis','Infection Est.','Inflammatory Cascade','Organ Dysfunction'];
+const SB = ['sb0','sb1','sb2','sb3'];
+
+// ── Clock ─────────────────────────────────────────────────────────────
+function tick() {
+  const n = new Date();
+  document.getElementById('live-time').textContent =
+    n.toTimeString().slice(0,8) + ' UTC' + (n.toTimeString().slice(12,17) || '');
+}
+setInterval(tick, 1000); tick();
+
+// ── Fetch ─────────────────────────────────────────────────────────────
+async function api(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+
+// ── Patients list ─────────────────────────────────────────────────────
+async function loadPatients() {
+  const list = await api('/api/patients');
+  const el = document.getElementById('patient-list');
+  el.innerHTML = list.map(p => `
+    <div class="pcard" id="pc-${p.id}" onclick="selectPatient('${p.id}')">
+      <div class="pcard-id">Patient ${p.id}</div>
+      <div class="pcard-meta">
+        Age ${p.age} &bull; ${p.sex}<br>
+        ${p.infection_source}<br>
+        Abx @ ${p.abx_hour}h
+      </div>
+      <div class="pcard-outcome ${p.survived ? 'survived':'deceased'}">
+        ${p.survived ? '&#10003; Survived' : '&#10007; Deceased'}
+      </div>
+    </div>
+  `).join('');
+  if (list.length) selectPatient(list[0].id);
+}
+
+// ── Select patient ────────────────────────────────────────────────────
+async function selectPatient(pid) {
+  document.querySelectorAll('.pcard').forEach(c => c.classList.remove('active'));
+  const card = document.getElementById('pc-' + pid);
+  if (card) card.classList.add('active');
+  currentPid = pid;
+  currentWin = 0;
+  document.getElementById('main').innerHTML =
+    '<div class="loader"><div class="pulse"></div><div class="pulse"></div><div class="pulse"></div><span>Analysing causal pathways&hellip;</span></div>';
+  patientData = await api('/api/patient/' + pid);
+  render();
+}
+
+function selectWindow(i) {
+  currentWin = i;
+  render();
+}
+
+// ── Bar class ─────────────────────────────────────────────────────────
+function barCls(v) {
+  if (v > 0.7) return 'bf-high';
+  if (v > 0.4) return 'bf-med';
+  if (v > 0.1) return 'bf-low';
+  return 'bf-zero';
+}
+
+// ── Mini causal graph (SVG) — nodes match actual API keys ─────────────
+function buildGraphSVG(activations) {
+  // Layout matches actual node_activations keys from API
+  const nodes = [
+    { id: 'infection_source',  x: 60,  y: 25,  label: 'infect src' },
+    { id: 'bacterial_load',    x: 185, y: 25,  label: 'bact load'  },
+    { id: 'immune_activation', x: 310, y: 25,  label: 'immune act' },
+    { id: 'cytokine_level',    x: 185, y: 95,  label: 'cytokine'   },
+    { id: 'wbc',               x: 60,  y: 160, label: 'WBC'        },
+    { id: 'crp',               x: 130, y: 160, label: 'CRP'        },
+    { id: 'procalcitonin',     x: 200, y: 160, label: 'PCT'        },
+    { id: 'lactate',           x: 270, y: 160, label: 'Lactate'    },
+    { id: 'creatinine',        x: 340, y: 160, label: 'Creat'      },
+    { id: 'bilirubin',         x: 340, y: 95,  label: 'Bili'       },
+    { id: 'sofa_score',        x: 185, y: 200, label: 'SOFA'       },
+    { id: 'mortality_risk',    x: 185, y: 250, label: 'Mortality'  },
+  ];
+  const edges = [
+    ['infection_source','bacterial_load'],
+    ['bacterial_load','immune_activation'],
+    ['bacterial_load','lactate'],
+    ['immune_activation','cytokine_level'],
+    ['cytokine_level','wbc'],
+    ['cytokine_level','crp'],
+    ['cytokine_level','procalcitonin'],
+    ['cytokine_level','creatinine'],
+    ['cytokine_level','bilirubin'],
+    ['lactate','sofa_score'],
+    ['creatinine','sofa_score'],
+    ['sofa_score','mortality_risk'],
+  ];
+
+  const nodeMap = {};
+  nodes.forEach(n => nodeMap[n.id] = n);
+
+  const stageColor = ['#10b981','#f59e0b','#f97316','#f43f5e'];
+
+  const edgeSvg = edges.map(([a, b]) => {
+    const na = nodeMap[a]; const nb = nodeMap[b];
+    if (!na || !nb) return '';
+    const va = activations[a] || 0;
+    const vb = activations[b] || 0;
+    const active = va > 0.3 && vb > 0.3;
+    const col = active ? '#38bdf8' : '#1a2744';
+    const op = active ? 0.8 : 0.3;
+    return `<line x1="${na.x}" y1="${na.y}" x2="${nb.x}" y2="${nb.y}" stroke="${col}" stroke-width="${active?1.5:0.8}" stroke-opacity="${op}" marker-end="url(#arr)"/>`;
+  }).join('');
+
+  const nodeSvg = nodes.map(n => {
+    const v = activations[n.id] || 0;
+    const r = 12 + v * 8;
+    let col = '#1a2744';
+    if (v > 0.7) col = '#f43f5e';
+    else if (v > 0.4) col = '#f59e0b';
+    else if (v > 0.1) col = '#10b981';
+    const label = n.label || n.id;
+    return `
+      <circle cx="${n.x}" cy="${n.y}" r="${r}" fill="${col}" fill-opacity="0.25" stroke="${col}" stroke-width="1.5"/>
+      <text x="${n.x}" y="${n.y - r - 3}" text-anchor="middle" font-size="8" fill="#94a3b8" font-family="monospace">${label}</text>
+      <text x="${n.x}" y="${n.y+4}" text-anchor="middle" font-size="9" fill="#e2e8f0" font-family="monospace" font-weight="bold">${v.toFixed(2)}</text>
+    `;
+  }).join('');
+
+  return `
+    <svg viewBox="0 0 410 280" style="width:100%;height:100%;background:var(--bg);border-radius:4px" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <marker id="arr" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+          <path d="M0,0 L6,3 L0,6 Z" fill="#38bdf8" fill-opacity="0.6"/>
+        </marker>
+      </defs>
+      ${edgeSvg}
+      ${nodeSvg}
+    </svg>
+  `;
+}
+
+// ── Render ────────────────────────────────────────────────────────────
+function render() {
+  try { _render(); }
+  catch(e) {
+    document.getElementById('main').innerHTML =
+      `<div class="loader" style="color:var(--rose);flex-direction:column;gap:8px">
+        <b>Render error</b><span style="font-size:10px">${e.message}</span>
+        <pre style="font-size:9px;color:var(--text-dim);max-width:600px;white-space:pre-wrap">${e.stack||''}</pre>
+      </div>`;
+  }
+}
+function _render() {
+  const p = patientData;
+  const w = p.windows[currentWin];
+  if (!w) return;
+
+  const bq = w.bayesian;
+  const cf = w.counterfactual;
+  const hte = w.hte;
+  const MAX_CI = 8; // scale for bayesian bar
+
+  // Timeline
+  const timeline = p.windows.map((ww, i) => `
+    <div class="tw tw-s${ww.stage} ${i===currentWin?'sel':''}" onclick="selectWindow(${i})" title="Hour ${ww.hour}: SOFA ${ww.sofa}">
+      <span class="tw-icon" style="color:var(--stage-${ww.stage})">${STAGE_ICONS[ww.stage]}</span>
+      <span class="tw-sofa" style="color:var(--stage-${ww.stage})">${ww.sofa.toFixed(1)}</span>
+      <span style="color:var(--text-dim)">${ww.hour}h</span>
+    </div>
+  `).join('');
+
+  // Node bars
+  const sortedNodes = Object.entries(w.node_activations).sort((a,b)=>b[1]-a[1]);
+  const nodeBars = sortedNodes.map(([name, val]) => `
+    <div class="node-bar-row">
+      <div class="node-name">${name.replace(/_/g,' ')}</div>
+      <div class="bar-track"><div class="bar-fill ${barCls(val)}" style="width:${Math.max(2, val*100)}%"></div></div>
+      <div class="node-num">${val.toFixed(3)}</div>
+    </div>
+  `).join('');
+
+  // SHAP
+  const maxShap = Math.max(0.001, ...Object.values(w.causal_shap).map(Math.abs));
+  const shapBars = Object.entries(w.causal_shap)
+    .sort((a,b) => Math.abs(b[1]) - Math.abs(a[1]))
+    .map(([k,v]) => {
+      const pct = Math.abs(v) / maxShap * 50;
+      const fill = v > 0
+        ? `<div class="shap-fill shap-pos" style="width:${pct}%"></div>`
+        : `<div class="shap-fill shap-neg" style="width:${pct}%"></div>`;
+      return `
+        <div class="shap-row">
+          <div class="shap-name">${k.replace(/_/g,' ')}</div>
+          <div class="shap-track">${fill}<div class="shap-center"></div></div>
+          <div class="shap-num">${v>0?'+':''}${v.toFixed(3)}</div>
+        </div>
+      `;
+    }).join('');
+
+  // Bayesian CI bar
+  const ciLPct = Math.max(0, Math.min(100, bq.ci_lower / MAX_CI * 100));
+  const ciUPct = Math.max(0, Math.min(100, bq.ci_upper / MAX_CI * 100));
+  const meanPct = Math.max(0, Math.min(98, bq.mean / MAX_CI * 100));
+  const sigma = ((bq.ci_upper - bq.ci_lower) / 3.92).toFixed(3);
+
+  // Active links — active_links is a dict {link_name: weight}
+  const rawLinks = w.active_links || {};
+  const linkKeys = Array.isArray(rawLinks) ? rawLinks : Object.keys(rawLinks);
+  const linkItems = linkKeys.slice(0,8).map(lk =>
+    `<div class="link-item">${lk.replace(/>/g,'→')}</div>`
+  ).join('');
+
+  // Mortality color
+  const mCol = w.mortality_risk > 0.3 ? 'var(--rose)' : w.mortality_risk > 0.15 ? 'var(--amber)' : 'var(--emerald)';
+
+  // HTE colors
+  const indivCol = hte.individual_effect > hte.population_effect ? 'var(--violet)' : 'var(--slate)';
+
+  document.getElementById('main').innerHTML = `
+
+    <!-- ── STAT ROW ── -->
+    <div class="stat-row">
+      <div class="stat-card s${w.stage}">
+        <div class="stat-label">Sepsis Stage</div>
+        <div style="margin:8px 0">
+          <div class="stage-badge ${SB[w.stage]}">${STAGE_ICONS[w.stage]} Stage ${w.stage}</div>
+        </div>
+        <div class="stat-sub">${STAGE_LABELS[w.stage]}</div>
+      </div>
+      <div class="stat-card s${w.stage}">
+        <div class="stat-label">SOFA Score</div>
+        <div class="stat-val" style="color:var(--stage-${w.stage})">${w.sofa.toFixed(1)}</div>
+        <div class="stat-sub">out of 24 &bull; ${w.active_link_count} active causal links</div>
+      </div>
+      <div class="stat-card s${w.stage}">
+        <div class="stat-label">Mortality Risk</div>
+        <div class="stat-val" style="color:${mCol}">${(w.mortality_risk*100).toFixed(1)}<span style="font-size:16px">%</span></div>
+        <div class="stat-sub">causal SCM estimate &bull; ${w.dominant_pathway} pathway</div>
+      </div>
+      <div class="stat-card s${w.stage}">
+        <div class="stat-label">Urgency</div>
+        <div class="stat-val urg-${w.urgency}" style="font-size:20px;padding-top:8px">${w.urgency}</div>
+        <div class="stat-sub" style="margin-top:4px">${w.intervention}</div>
+      </div>
+    </div>
+
+    <!-- ── TIMELINE ── -->
+    <div class="card">
+      <div class="card-label">12-hour Stage Timeline — click any window</div>
+      <div class="timeline">${timeline}</div>
+    </div>
+
+    <!-- ── ROW: NODES | SHAP ── -->
+    <div class="content-row">
+      <div class="card">
+        <div class="card-label">Causal Node Activations</div>
+        ${nodeBars}
+        ${linkItems ? `<div style="margin-top:12px"><div class="card-label">Active Causal Links</div>${linkItems}</div>` : ''}
+      </div>
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="card" style="flex:1">
+          <div class="card-label">Causal SHAP — do-calculus attribution → SOFA</div>
+          ${shapBars}
+        </div>
+        <div class="hte-box">
+          <div class="hte-title">&#9679; Heterogeneous Treatment Effect &mdash; T4 Method</div>
+          <div class="hte-grid">
+            <div>
+              <div class="hte-metric-val" style="color:var(--violet)">${(hte.individual_effect*100).toFixed(1)}<span style="font-size:12px">%</span></div>
+              <div class="hte-metric-label">Individual effect</div>
+            </div>
+            <div>
+              <div class="hte-metric-val" style="color:var(--slate)">${(hte.population_effect*100).toFixed(1)}<span style="font-size:12px">%</span></div>
+              <div class="hte-metric-label">Population effect</div>
+            </div>
+            <div>
+              <div class="hte-metric-val" style="font-size:13px;padding-top:4px;color:var(--ice)">${hte.phenotype.replace(/_/g,' ')}</div>
+              <div class="hte-metric-label">Phenotype cluster</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── ROW: BAYESIAN | INTERVENTION ── -->
+    <div class="content-row">
+      <div class="card">
+        <div class="card-label">Bayesian do-query: P(SOFA &mid; do(bacterial_load=1))</div>
+        <div class="bay-mean">${bq.mean.toFixed(3)}</div>
+        <div class="bay-sigma">&sigma; = ${sigma} &bull; 2000 MC samples</div>
+        <div class="ci-track">
+          <div class="ci-fill" style="left:${ciLPct}%;width:${ciUPct-ciLPct}%"></div>
+          <div class="ci-line" style="left:${meanPct}%"></div>
+        </div>
+        <div class="ci-labels">
+          <span>${bq.ci_lower.toFixed(3)}</span>
+          <span style="color:var(--ice)">mean ${bq.mean.toFixed(3)}</span>
+          <span>${bq.ci_upper.toFixed(3)}</span>
+        </div>
+        <div class="ci-labels" style="margin-top:2px"><span></span><span>95% Credible Interval</span><span></span></div>
+        <div class="bay-pill">P(large effect) = ${bq.p_active.toFixed(3)}</div>
+
+        <div class="cf-box">
+          <div class="cf-header">&#8635; Counterfactual &mdash; antibiotics ${cf.hours_earlier}h earlier</div>
+          <div class="cf-grid">
+            <div>
+              <div class="cf-metric-label">SOFA Reduction</div>
+              <div class="cf-metric-val" style="color:var(--ice)">${cf.sofa_reduction_mean.toFixed(2)}</div>
+              <div class="cf-metric-ci">[${cf.sofa_reduction_ci_lower} &ndash; ${cf.sofa_reduction_ci_upper}] 95% CI</div>
+            </div>
+            <div>
+              <div class="cf-metric-label">Mortality Benefit</div>
+              <div class="cf-metric-val" style="color:var(--emerald)">${(cf.mortality_benefit_mean*100).toFixed(1)}%</div>
+              <div class="cf-metric-ci">Kumar 2006 calibrated</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="card">
+          <div class="card-label">Intervention Recommendation</div>
+          <div class="intervention-box">
+            <div class="int-level urg-${w.urgency}">${w.urgency}</div>
+            <div class="int-drug">${w.intervention.toUpperCase()}</div>
+            <div class="int-mech">${w.mechanism}</div>
+          </div>
+        </div>
+        <div class="card" style="flex:1">
+          <div class="card-label">Patient Context</div>
+          <table class="info-table">
+            <tr><td>Patient ID</td><td>${p.patient_id}</td></tr>
+            <tr><td>Age / Sex</td><td>${p.age} / ${p.sex}</td></tr>
+            <tr><td>Infection source</td><td>${p.infection_source}</td></tr>
+            <tr><td>First antibiotics</td><td>Hour ${p.abx_hour !== null ? p.abx_hour.toFixed(1) : 'N/A'}</td></tr>
+            <tr><td>Outcome</td><td class="${p.survived?'survived':'deceased'}">${p.survived?'Survived':'Deceased'}</td></tr>
+            <tr><td>Monitoring window</td><td>Hour ${w.hour} since onset</td></tr>
+            <tr><td>Dominant pathway</td><td>${w.dominant_pathway}</td></tr>
+            <tr><td>Active causal links</td><td>${w.active_link_count}</td></tr>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── CAUSAL GRAPH ── -->
+    <div class="card">
+      <div class="card-label">Causal Activation Graph &mdash; 12-node sepsis SCM</div>
+      <div style="height:220px;border-radius:4px;overflow:hidden">
+        ${buildGraphSVG(w.node_activations)}
+      </div>
+      <div style="display:flex;gap:20px;margin-top:10px;font-size:10px;color:var(--text-dim)">
+        <span><span style="color:var(--rose)">&#9679;</span> High (&gt;0.7)</span>
+        <span><span style="color:var(--amber)">&#9679;</span> Medium (&gt;0.4)</span>
+        <span><span style="color:var(--emerald)">&#9679;</span> Low (&gt;0.1)</span>
+        <span><span style="color:var(--border2)">&#9679;</span> Inactive</span>
+        <span><span style="color:var(--ice)">&#8594;</span> Active causal edge</span>
+      </div>
+    </div>
+
+    <!-- ── ABLATION ── -->
+    <div class="card" id="ablation-card">
+      <div class="card-label">Ablation Study &mdash; causal SCM contribution vs baselines</div>
+      <div id="abl-content"><div class="loader"><div class="pulse"></div><div class="pulse"></div><div class="pulse"></div><span>Computing ablation (20 patients)&hellip;</span></div></div>
+    </div>
+
+    <div style="height:12px"></div>
+  `;
+
+  loadAblation();
+}
+
+// ── Ablation ──────────────────────────────────────────────────────────
+async function loadAblation() {
+  try {
+    const data = await api('/api/ablation');
+    const maxAcc = Math.max(...data.map(d => d.accuracy));
+    const html = data.map(d => {
+      const isBase = d.vs_full === 0;
+      const pct = (d.accuracy / maxAcc * 100).toFixed(1);
+      const barCol = d.vs_full < -0.05 ? '#f43f5e' : d.vs_full < -0.02 ? '#f59e0b' : '#38bdf8';
+      const deltaStr = isBase
+        ? '<span class="delta-base">baseline</span>'
+        : `<span class="delta-neg">${(d.vs_full*100).toFixed(1)}%</span>`;
+      return `
+        <div class="abl-row">
+          <div class="abl-name">${d.condition}</div>
+          <div class="abl-acc" style="color:${barCol}">${(d.accuracy*100).toFixed(1)}%</div>
+          <div class="abl-track"><div class="abl-bar" style="width:${pct}%;background:${barCol}"></div></div>
+          <div class="abl-ci">[${(d.ci_lower*100).toFixed(0)}&ndash;${(d.ci_upper*100).toFixed(0)}%]</div>
+          <div class="abl-delta">${deltaStr}</div>
+        </div>
+      `;
+    }).join('');
+    const el = document.getElementById('abl-content');
+    if (el) el.innerHTML = html || '<div class="loader">No ablation data</div>';
+  } catch(e) {
+    const el = document.getElementById('abl-content');
+    if (el) el.innerHTML = `<div class="loader" style="color:var(--rose)">Ablation error: ${e.message}</div>`;
+  }
+}
+
+// ── Boot ──────────────────────────────────────────────────────────────
+loadPatients().catch(e => {
+  document.getElementById('patient-list').innerHTML =
+    `<div style="color:var(--rose);font-size:10px;padding:12px">Error: ${e.message}</div>`;
+});
+</script>
+</body>
+</html>
